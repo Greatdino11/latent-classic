@@ -158,6 +158,30 @@ static NSString *const kStockKey = @"stock", *const kStampKey = @"dateStamp";
     return b;
 }
 
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+    [nc addObserver:self selector:@selector(pauseGL) name:@"LCPauseGL" object:nil];
+    [nc addObserver:self selector:@selector(resumeGL) name:@"LCResumeGL" object:nil];
+}
+
+/// Leaving the app: stop the feed and let the GPU finish before iOS suspends us.
+- (void)pauseGL {
+    _busy = YES;
+    [_session stopRunning];
+    [EAGLContext setCurrentContext:_context];
+    glFinish();
+    if (_frameTexture) { CFRelease(_frameTexture); _frameTexture = NULL; }
+    CVOpenGLESTextureCacheFlush(_textureCache, 0);
+    glFinish();
+    [EAGLContext setCurrentContext:nil];
+}
+
+- (void)resumeGL {
+    _busy = NO;
+    if (self.view.window && !self.presentedViewController) [_session startRunning];
+}
+
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [self updateRollButton];

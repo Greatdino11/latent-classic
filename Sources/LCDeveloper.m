@@ -1,6 +1,7 @@
 #import "LCDeveloper.h"
 #import "LCFilmRenderer.h"
 #import "LCStock.h"
+#import "LCLog.h"
 #import <OpenGLES/EAGL.h>
 #import <ImageIO/ImageIO.h>
 #import <MobileCoreServices/MobileCoreServices.h>
@@ -14,6 +15,7 @@ static const int kStripRows = 256;
     LCFilmRenderer *_renderer;
     ALAssetsLibrary *_library;
     GLint _maxTexture;
+    BOOL _paused;
 }
 
 + (LCDeveloper *)shared {
@@ -41,10 +43,20 @@ static const int kStripRows = 256;
 
 - (void)developJPEG:(NSData *)jpeg stock:(LCStock *)stock stampDate:(NSDate *)stampDate maxSide:(NSInteger)maxSide
          completion:(void (^)(NSData *))completion {
+    // A develop in flight when the app leaves is finished by -pause, which needs the time this asks for.
+    UIApplication *app = [UIApplication sharedApplication];
+    __block UIBackgroundTaskIdentifier task = [app beginBackgroundTaskWithExpirationHandler:^{
+        [app endBackgroundTask:task]; task = UIBackgroundTaskInvalid;
+    }];
     dispatch_async(_queue, ^{
         NSData *print = nil;
+        LCLog(@"develop start %@ max=%ld", stock.stockID, (long)maxSide);
         @autoreleasepool { print = [self develop:jpeg stock:stock stampDate:stampDate maxSide:maxSide]; }
-        dispatch_async(dispatch_get_main_queue(), ^{ completion(print); });
+        LCLog(@"develop end %@ -> %lu bytes", stock.stockID, (unsigned long)print.length);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            completion(print);
+            if (task != UIBackgroundTaskInvalid) { [app endBackgroundTask:task]; task = UIBackgroundTaskInvalid; }
+        });
     });
 }
 
@@ -188,6 +200,23 @@ static void stamp(CGContextRef ctx, int W, int H, int orientation, NSDate *date)
     [text drawAtPoint:at withFont:font];
     UIGraphicsPopContext();
     CGContextRestoreGState(ctx);
+}
+
+- (void)pause {
+    if (_paused) return;
+    _paused = YES;
+    dispatch_sync(_queue, ^{                 // waits for the develop in flight, if any
+        if (self->_context) { [EAGLContext setCurrentContext:self->_context]; glFinish(); [EAGLContext setCurrentContext:nil]; }
+    });
+    dispatch_suspend(_queue);                 // queued develops wait for -resume
+    LCLog(@"developer paused");
+}
+
+- (void)resume {
+    if (!_paused) return;
+    _paused = NO;
+    dispatch_resume(_queue);
+    LCLog(@"developer resumed");
 }
 
 - (void)saveToCameraRoll:(NSData *)jpeg completion:(void (^)(BOOL))completion {

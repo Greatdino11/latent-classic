@@ -1,5 +1,6 @@
 #import "LCStockStrip.h"
 #import "LCStock.h"
+#import "LCLog.h"
 #import <QuartzCore/QuartzCore.h>
 
 static const CGFloat kChipWidth = 74, kGap = 6;
@@ -62,6 +63,7 @@ static const CGFloat kChipWidth = 74, kGap = 6;
 }
 
 - (void)setSelected:(LCStock *)selected {
+    LCLog(@"strip %p selected %@", self, selected.stockID);
     _selected = selected;
     NSUInteger index = [[LCStock all] indexOfObject:selected];
     for (UIButton *chip in _chips) {
