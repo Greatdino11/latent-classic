@@ -21,6 +21,10 @@
 	<key>UIViewControllerBasedStatusBarAppearance</key><false/>
 	<key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
 	<key>UIPrerenderedIcon</key><true/>
+	<key>CFBundleURLTypes</key><array><dict>
+		<key>CFBundleURLName</key><string>com.greatdino11.latentclassic</string>
+		<key>CFBundleURLSchemes</key><array><string>latentclassic</string></array>
+	</dict></array>
 	<key>NSPhotoLibraryUsageDescription</key><string>Latent saves its prints to your Camera Roll.</string>
 	<key>NSCameraUsageDescription</key><string>Latent is a camera.</string>
 </dict>

@@ -23,12 +23,18 @@ FRAMEWORKS = UIKit Foundation CoreGraphics QuartzCore AVFoundation CoreMedia Cor
              AssetsLibrary MobileCoreServices
 LDFLAGS  = $(TARGET) $(addprefix -framework ,$(FRAMEWORKS)) -dead_strip
 
-.PHONY: all clean install luts check-sdk sdk copy-key
+.PHONY: all clean install launch luts check-sdk sdk copy-key
 
 all: check-sdk $(APP)
 
 check-sdk:
 	@test -d "$(SDK)" || { echo "No SDK at $(SDK). See README.md, 'Getting an SDK'."; exit 1; }
+
+# The app's entry point must be ARM code: today's ld records a Thumb main in LC_MAIN without the Thumb bit,
+# so iOS 6's dyld would jump into it in ARM mode and die with SIGILL on the first instruction.
+build/obj/main.o: Sources/main.m Sources/*.h
+	@mkdir -p build/obj
+	$(CC) $(CFLAGS) -marm -c $< -o $@
 
 build/obj/%.o: Sources/%.m Sources/*.h
 	@mkdir -p build/obj
@@ -68,6 +74,10 @@ sdk:
 # One time: put your public key on the phone. Asks for the phone's root password.
 copy-key:
 	cat $(KEY).pub | ssh $(SSH_OPTS) root@$(PHONE) 'mkdir -p /var/root/.ssh && chmod 700 /var/root/.ssh && cat >> /var/root/.ssh/authorized_keys && chmod 600 /var/root/.ssh/authorized_keys'
+
+# Open the app on the phone (through SpringBoard, via its latentclassic:// URL).
+launch:
+	ssh $(SSH_OPTS) root@$(PHONE) 'su mobile -c "sbopenurl latentclassic://"'
 
 clean:
 	rm -rf build/obj build/Latent.app
