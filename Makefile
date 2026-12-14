@@ -18,7 +18,9 @@ OBJECTS  = $(patsubst Sources/%.m,build/obj/%.o,$(SOURCES))
 CC       = xcrun clang
 TARGET   = -target armv7-apple-ios6.0 -isysroot $(SDK)
 CFLAGS   = $(TARGET) -fobjc-arc -Os -g0 -Wall -Wno-deprecated-declarations -Wunguarded-availability \
-           -fno-objc-msgsend-selector-stubs -fno-stack-check
+           -fno-objc-msgsend-selector-stubs -fno-stack-check -marm
+# -marm: everything is ARM code, no Thumb. Today's ld drops the Thumb bit from armv7 code pointers (LC_MAIN's
+# entry, Objective-C method lists), so iOS 6 would jump into Thumb code in ARM mode and crash (SIGILL/SIGSYS).
 FRAMEWORKS = UIKit Foundation CoreGraphics QuartzCore AVFoundation CoreMedia CoreVideo OpenGLES GLKit ImageIO \
              AssetsLibrary MobileCoreServices
 LDFLAGS  = $(TARGET) $(addprefix -framework ,$(FRAMEWORKS)) -dead_strip
@@ -29,12 +31,6 @@ all: check-sdk $(APP)
 
 check-sdk:
 	@test -d "$(SDK)" || { echo "No SDK at $(SDK). See README.md, 'Getting an SDK'."; exit 1; }
-
-# The app's entry point must be ARM code: today's ld records a Thumb main in LC_MAIN without the Thumb bit,
-# so iOS 6's dyld would jump into it in ARM mode and die with SIGILL on the first instruction.
-build/obj/main.o: Sources/main.m Sources/*.h
-	@mkdir -p build/obj
-	$(CC) $(CFLAGS) -marm -c $< -o $@
 
 build/obj/%.o: Sources/%.m Sources/*.h
 	@mkdir -p build/obj
