@@ -40,6 +40,11 @@ SDK whose library stubs still include armv7 (iOS 10.3 or older). No Theos and no
    ```
    This gives you `build/Latent.app`: armv7, `LC_VERSION_MIN_IPHONEOS 6.0`, ad-hoc signed (SHA-1 and SHA-256 code
    directories; a jailbroken iOS 6 accepts that).
+   Two things in the Makefile are needed for iOS 6 and easy to undo by accident:
+   - `-marm` builds all code as ARM, not Thumb. Today's `ld` drops the Thumb bit from armv7 code pointers (the
+     `LC_MAIN` entry point and Objective-C method lists), so iOS 6 jumped into Thumb code in ARM mode and crashed at
+     launch with SIGILL or SIGSYS.
+   - `-fno-objc-msgsend-selector-stubs` keeps message sends in the old form iOS 6's runtime expects.
 3. **Re-bake the stocks** after changing them in Latent (needs `~/Developer/Cam`):
    ```bash
    make luts
@@ -69,7 +74,18 @@ like a Cydia app.
    ```
    This copies the app to `/Applications/Latent.app` and runs `uicache` so the icon appears on the home screen.
 
+`make launch` opens the app from the Mac (through its `latentclassic://` URL). The phone has to be unlocked.
+
 The Makefile's `SSH_OPTS` turns back on the old algorithms (`ssh-rsa`, SHA-1 key exchange, CBC ciphers) that a 2013
 OpenSSH needs and a current Mac turns off by default. Only use them for the phone.
 
 To remove the app: `ssh … root@PHONE 'rm -rf /Applications/Latent.app && su mobile -c uicache'`.
+
+## Debugging on the phone
+
+- Crash reports: `/var/mobile/Library/Logs/CrashReporter/LatentClassic_*.plist`.
+- The app's own log: `/var/mobile/Library/LatentClassic/debug.log` (develops, stock changes, going to the
+  background). It's cleared when it passes 256 KB. Jailbroken iOS 6 often has no syslog to read `NSLog` from.
+- iOS kills apps that use the GPU in the background (`0xdead10cc`, "suspended with locked system files ...
+  shaders.maps"). When the app leaves the screen, the camera feed stops, the GPU finishes, and queued develops wait
+  until it's back (`LCDeveloper -pause/-resume`).
