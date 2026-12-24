@@ -25,7 +25,7 @@ FRAMEWORKS = UIKit Foundation CoreGraphics QuartzCore AVFoundation CoreMedia Cor
              AssetsLibrary MobileCoreServices
 LDFLAGS  = $(TARGET) $(addprefix -framework ,$(FRAMEWORKS)) -dead_strip
 
-.PHONY: all clean install launch luts check-sdk sdk copy-key
+.PHONY: all clean install launch luts check-sdk check-binary test prints sdk copy-key
 
 all: check-sdk $(APP)
 
@@ -49,9 +49,32 @@ $(APP): $(BIN) Info.plist Resources/Stocks.plist
 	codesign --force --sign - --timestamp=none $(APP)
 	@echo "Built $(APP)"
 
-# Re-bake the film stocks from Latent's Swift source (needs ~/Developer/Cam).
+# Fails if the app isn't armv7 for iOS 6, or if any Thumb code got in (see -marm above).
+check-binary: all
+	@xcrun otool -l $(BIN) | grep -A2 LC_VERSION_MIN_IPHONEOS | grep -q 'version 6.0' || { echo "not built for iOS 6.0"; exit 1; }
+	@test "$$(xcrun lipo -archs $(BIN))" = armv7 || { echo "not armv7"; exit 1; }
+	@! xcrun nm -m $(BIN) | grep '\[Thumb\]' || { echo "Thumb code: this crashes at launch on iOS 6"; exit 1; }
+	@echo "OK: armv7, iOS 6.0, no Thumb code"
+
+# The app's own printing code, built for the iOS Simulator. Uses the first booted simulator.
+SIMPRINT = build/sim/simprint
+$(SIMPRINT): Tools/simprint/main.m $(wildcard Sources/*.[mh]) Resources/Stocks.plist
+	@mkdir -p build/sim && cp -R Resources/LUTs Resources/Stocks.plist build/sim/
+	xcrun --sdk iphonesimulator clang -target $(shell uname -m)-apple-ios15.0-simulator -fobjc-arc -O2 -w -ISources \
+	  Tools/simprint/main.m Sources/LCDeveloper.m Sources/LCFilmRenderer.m Sources/LCStock.m Sources/LCLog.m \
+	  $(addprefix -framework ,UIKit Foundation CoreGraphics OpenGLES GLKit ImageIO AssetsLibrary MobileCoreServices) -o $@
+
+test: $(SIMPRINT)
+	xcrun simctl spawn booted "$(CURDIR)/$(SIMPRINT)" check
+
+# Print a photo on every stock:  make prints PHOTO=photo.jpg OUT=folder
+prints: $(SIMPRINT)
+	xcrun simctl spawn booted "$(CURDIR)/$(SIMPRINT)" "$(abspath $(PHOTO))" "$(abspath $(OUT))" $(MAXSIDE)
+
+# Re-bake the film stocks from Latent's Swift source:  make luts LATENT=path/to/Latent
+LATENT ?= $(HOME)/Developer/Cam
 luts:
-	Tools/bake.sh
+	Tools/bake.sh "$(LATENT)"
 
 # Copy to the phone and refresh the home screen. Asks for the phone's root/mobile password unless you set up a key.
 install: all

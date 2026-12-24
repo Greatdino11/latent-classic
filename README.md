@@ -1,91 +1,127 @@
 # Latent Classic
 
-A small film camera for an iPhone 4S on iOS 6 (jailbroken). It's a cut-down sibling of Latent: the same 24 film
-stocks, baked from Latent's own Swift code, printed on the 4S's GPU.
+A film camera for the iPhone 4S. It runs on a phone from 2011 with iOS 6, and it's built with the Mac tools of 2026.
 
-- Live viewfinder with the stock applied (LUT, halation glow, vignette, grain), tap to focus, front/back flip.
-- A strip of all 24 stocks, each chip showing how it prints skin, sky, foliage, red and yellow.
-- Optional orange date stamp, bottom right like a 90s compact.
-- Every shot is printed at full 8 MP and saved to the Camera Roll. The camera's original JPEG stays in the app, so
-  in **Roll** you can open any frame, try it on other stocks, and print it again.
+![One rainy street photo from an iPhone 4S, next to the same photo printed on 24 film stocks, from warm Honey to black and white Press.](docs/films.jpg)
 
-Out of scope: RAW, depth/portrait, Metal, long exposures, Photographic Styles.
+<sub>A photo from the phone, printed on all 24 films by the app's own code running in the iOS Simulator.</sub>
 
-## How it works
+This is the small sibling of [Latent](https://github.com/Greatdino11/Latent), my film camera for modern iPhones. You choose one of 24 films, see it live in the viewfinder, and every photo is printed at the full 8 megapixels. The original stays in the app, so you can print it again on another film.
 
-| Part | Where |
-|---|---|
-| Stock baking (Mac) | `Tools/bake/main.swift` compiles together with Latent's `FilmStock.swift` and `LUT.swift` and calls `LUT.transform` for every cell of a 32×32×32 table. The table's input is the 4S's JPEG colour, and it follows Latent's path for JPEG sources: sRGB → linear, the stock's exposure bias, expand toward scene light, then the film curve. Output: `Resources/LUTs/<id>.lut` (raw 1024×32 RGBA) and `Resources/Stocks.plist` (grain, halation, bloom, vignette, colour chart). |
-| GPU printing | `Sources/LCFilmRenderer.m`: OpenGL ES 2.0 shaders. Highlights are thresholded into a 1/8-size mask and blurred (halation and bloom), then one pass does the LUT lookup, glow, vignette and grain. |
-| Full-size develop | `Sources/LCDeveloper.m`: decodes the JPEG, uploads it, and prints in strips of 256 rows into a small framebuffer, reading each strip straight into the output. Peak memory is roughly the photo twice (~65 MB for 8 MP) instead of four or five copies. Keeps EXIF and orientation. |
-| Camera | `Sources/LCCameraViewController.m`: AVFoundation Photo preset, video frames go to GL through a `CVOpenGLESTextureCache`. |
-| Roll | `Sources/LCRoll.m` keeps originals in `Library/LatentClassic/Roll`. On a jailbroken phone with the app in `/Applications` that's `/var/mobile/Library/LatentClassic/Roll`. |
+It's written in Objective-C with OpenGL ES 2.0, in about 1,500 lines, and I tested it on a jailbroken iPhone 4S with iOS 6.1.3.
 
-## Building on a current Mac
+## Building for iOS 6 in 2026
 
-Current Xcode can't target iOS 6 from its IDE, but its `clang` and `ld` still produce armv7. They just need an
-SDK whose library stubs still include armv7 (iOS 10.3 or older). No Theos and no Homebrew packages needed.
+Xcode stopped supporting iOS 6 long ago, but its compiler can still make code for the 4S's processor. Getting that code to run took three fixes:
 
-1. **Get an SDK** (one time, about 56 MB):
-   ```bash
-   make sdk
-   ```
-   This takes just `iPhoneOS9.3.sdk` from github.com/theos/sdks and runs `Tools/fix-sdk.py`. The script strips the
-   Intel entries from the SDK's `.tbd` stubs, because today's linker otherwise reads them as simulator libraries and
-   refuses to link. The app still uses only iOS 6 APIs, and the deployment target is 6.0. The build warns
-   (`-Wunguarded-availability`) if newer API slips in.
-2. **Build**:
-   ```bash
-   make
-   ```
-   This gives you `build/Latent.app`: armv7, `LC_VERSION_MIN_IPHONEOS 6.0`, ad-hoc signed (SHA-1 and SHA-256 code
-   directories; a jailbroken iOS 6 accepts that).
-   Two things in the Makefile are needed for iOS 6 and easy to undo by accident:
-   - `-marm` builds all code as ARM, not Thumb. Today's `ld` drops the Thumb bit from armv7 code pointers (the
-     `LC_MAIN` entry point and Objective-C method lists), so iOS 6 jumped into Thumb code in ARM mode and crashed at
-     launch with SIGILL or SIGSYS.
-   - `-fno-objc-msgsend-selector-stubs` keeps message sends in the old form iOS 6's runtime expects.
-3. **Re-bake the stocks** after changing them in Latent (needs `~/Developer/Cam`):
-   ```bash
-   make luts
-   ```
+| Problem | Cause | Fix |
+|---|---|---|
+| The app wouldn't link | The linker mistook the old SDK's library files for simulator ones, because they also list Intel | [`fix-sdk.py`](Tools/fix-sdk.py) removes the Intel entries |
+| It crashed the moment it opened | The linker marks some code addresses wrongly (below) | Build everything as ARM code, never Thumb |
+| iOS killed it when you left the app | It was still using the graphics chip in the background | Stop the camera, let the chip finish, and hold queued prints until you return |
 
-## Installing on the 4S
+**The crash was the hard one.** The 4S's processor has two instruction sets, ARM and Thumb, and the last bit of a code address says which one to use. Today's linker leaves that bit out. Here's a small Thumb function built with Xcode 27.3:
 
-On the phone you need **OpenSSH** (from Cydia). AppSync isn't needed, because the app goes into `/Applications`
-like a Cydia app.
+```
+00008004 [Thumb] _target        the function
+0000c0a4 _pointer: 00008004     the stored address, which should be 00008005
+```
 
-1. Put the phone's address in `local.mk`, which isn't committed:
+So the phone read Thumb code as ARM code and stopped at an illegal instruction. I first fixed only the app's starting point. It crashed again, because Objective-C's method lists hold the same kind of address. Building everything as ARM avoids the problem, and `make check-binary` now fails if any Thumb code gets in.
+
+## How a photo becomes a print
+
+```mermaid
+flowchart LR
+    A["Latent's film code<br/>(Swift, on a Mac)"] -->|"worked out<br/>ahead of time"| B["24 color tables<br/>128 KB each"]
+    C["8 MP photo"] --> D["Glow around<br/>highlights"]
+    B --> E["Color, vignette<br/>and grain"]
+    D --> E
+    E -->|"256 rows<br/>at a time"| F["Finished print"]
+```
+
+- **The films are the same as Latent's.** The phone doesn't have to calculate a film's color. A Mac tool compiles Latent's own Swift code and saves the answers as tables ([`Tools/bake`](Tools/bake/main.swift)).
+- **Memory is tight.** An 8 MP photo takes 32 MB once it's opened, and the 4S has 512 MB for everything. The app prints in strips of 256 rows, straight into the finished picture, so it needs about two copies of the photo in memory instead of four or five ([`LCDeveloper.m`](Sources/LCDeveloper.m)).
+- **The viewfinder uses the same shaders** with simpler grain, to keep up with live video ([`LCFilmRenderer.m`](Sources/LCFilmRenderer.m)).
+
+## Checking the prints
+
+`make test` runs the app's printing code in the iOS Simulator and compares it with the film tables:
+
+- Seven colors on all 24 films match the film's table to within 4 of 255 levels, or a little more next to pure white, where grain can only darken.
+- In a full 8 MP print, every strip lands in the right place.
+- The photo's orientation and the film's name are saved in the file.
+
+The camera and the screens aren't covered. I tested those by hand on the phone.
+
+## Build it
+
+You need a Mac with Xcode. The first command downloads an old iOS SDK (56 MB) from [theos/sdks](https://github.com/theos/sdks).
+
+```bash
+make sdk
+make
+```
+
+To run the checks, start any iPhone simulator, then:
+
+```bash
+make test
+```
+
+`make prints PHOTO=photo.jpg OUT=folder` prints one of your own photos on every film.
+
+<details>
+<summary><b>Install it on an iPhone 4S</b></summary>
+
+The phone has to be jailbroken, with **OpenSSH** from Cydia. AppSync isn't needed, because the app goes into `/Applications` like a Cydia app.
+
+1. If you never changed the phone's root password, do that first (`passwd` in a terminal on the phone). Every jailbroken iPhone starts with the same one.
+2. Put the phone's address in a file named `local.mk`, which git ignores:
    ```
    PHONE = 192.168.x.y
    ```
-2. One time, make an SSH key and copy it to the phone. Old iOS 6 OpenSSH only understands RSA keys, and you'll be
-   asked for the phone's root password once:
+3. Make a key and copy it to the phone. OpenSSH on iOS 6 only understands RSA keys.
    ```bash
    ssh-keygen -t rsa -b 2048 -f ~/.ssh/id_rsa_iphone4s
    ```
    ```bash
    make copy-key
    ```
-   If the root password is still the factory `alpine`, change it on the phone (`passwd` in a terminal there).
-3. Install, or re-install after every change:
+4. Install the app, and again after every change:
    ```bash
    make install
    ```
-   This copies the app to `/Applications/Latent.app` and runs `uicache` so the icon appears on the home screen.
 
-`make launch` opens the app from the Mac (through its `latentclassic://` URL). The phone has to be unlocked.
+`make launch` opens the app from the Mac while the phone is unlocked. The Makefile turns old SSH algorithms back on for this one connection, because the phone's 2013 OpenSSH needs them. Don't use those settings for anything else.
 
-The Makefile's `SSH_OPTS` turns back on the old algorithms (`ssh-rsa`, SHA-1 key exchange, CBC ciphers) that a 2013
-OpenSSH needs and a current Mac turns off by default. Only use them for the phone.
+</details>
 
-To remove the app: `ssh … root@PHONE 'rm -rf /Applications/Latent.app && su mobile -c uicache'`.
+<details>
+<summary><b>Debugging on the phone</b></summary>
 
-## Debugging on the phone
+- Crash reports: `/var/mobile/Library/Logs/CrashReporter/LatentClassic_*.plist`
+- The app's log: `/var/mobile/Library/LatentClassic/debug.log`. iOS 6 often has no system log to read, so the app keeps its own.
+- Original photos: `/var/mobile/Library/LatentClassic/Roll`
+- `0xdead10cc` in a crash report means iOS suspended the app while it still held a system file, here the graphics chip's shader cache.
 
-- Crash reports: `/var/mobile/Library/Logs/CrashReporter/LatentClassic_*.plist`.
-- The app's own log: `/var/mobile/Library/LatentClassic/debug.log` (develops, stock changes, going to the
-  background). It's cleared when it passes 256 KB. Jailbroken iOS 6 often has no syslog to read `NSLog` from.
-- iOS kills apps that use the GPU in the background (`0xdead10cc`, "suspended with locked system files ...
-  shaders.maps"). When the app leaves the screen, the camera feed stops, the GPU finishes, and queued develops wait
-  until it's back (`LCDeveloper -pause/-resume`).
+</details>
+
+<details>
+<summary><b>What's in this repository</b></summary>
+
+| Path | What's there |
+|---|---|
+| `Sources/` | The app: camera, viewfinder, roll and printing |
+| `Resources/LUTs/`, `Stocks.plist` | The 24 films |
+| `Tools/bake.sh` | Rebuilds the films from Latent's code: `make luts LATENT=path/to/Latent` |
+| `Tools/simprint/` | Runs the printing code in the simulator, for tests and sample prints |
+| `Tools/fix-sdk.py` | Makes the old SDK work with today's linker |
+
+Latent has since gained three films (Physical Gold, Street and Memory) that need more than one table, so they aren't here.
+
+</details>
+
+## Credits
+
+I built Latent Classic with Claude (Anthropic) as a coding partner. Commits it helped with list it as co-author.
